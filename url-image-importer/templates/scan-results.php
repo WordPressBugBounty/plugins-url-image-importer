@@ -10,8 +10,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $uimptr_iu_cloud    = plugins_url( '/assets/img/iu-logo-blue.svg', dirname( __FILE__ ) );
+$uimptr_scan_upsell = uimptr_get_scan_upsell( isset( $scan_results ) ? $scan_results : get_site_option( 'uimptr_file_scan' ) );
 $uimptr_pricing_url = class_exists( 'UrlImageImporter\\Admin\\PromoNotices' )
-	? UrlImageImporter\Admin\PromoNotices::get_pricing_url( 'scan_results' )
+	? UrlImageImporter\Admin\PromoNotices::get_pricing_url( $uimptr_scan_upsell['campaign'] )
 	: 'https://infiniteuploads.com/pricing/';
 ?>
 <div class="card uimptr-results-card">
@@ -67,8 +68,8 @@ $uimptr_pricing_url = class_exists( 'UrlImageImporter\\Admin\\PromoNotices' )
 					<img src="<?php echo esc_url( $uimptr_iu_cloud ); ?>" alt="" width="42" height="42" />
 				</span>
 				<div class="uimptr-results__upgrade-text">
-					<h4><?php esc_html_e( 'Want unlimited storage space?', 'url-image-importer' ); ?></h4>
-					<p><?php esc_html_e( 'Move your media files to the Infinite Uploads cloud to save storage space, bandwidth, improve performance, and free you from hosting limits.', 'url-image-importer' ); ?></p>
+					<h4><?php echo esc_html( $uimptr_scan_upsell['title'] ); ?></h4>
+					<p><?php echo esc_html( $uimptr_scan_upsell['text'] ); ?></p>
 				</div>
 				<a class="btn text-nowrap btn-primary btn-lg" href="<?php echo esc_url( $uimptr_pricing_url ); ?>" target="_blank" rel="noopener noreferrer" role="button"><?php esc_html_e( 'More Info', 'url-image-importer' ); ?></a>
 			</div>

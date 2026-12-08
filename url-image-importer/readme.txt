@@ -3,7 +3,7 @@ Contributors: bww
 Tags: media library, image import, csv import, images, upload
 Requires at least: 5.3
 Tested up to: 7.0
-Stable tag: 1.2.4
+Stable tag: 1.2.6
 Requires PHP: 7.4
 License: GPLv2 or higher
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -63,9 +63,9 @@ Upload files right to the WordPress media library from URLs without additional c
 
 Bypass the upload limits on your server, set by your hosting provider, that prevent you from uploading large files to your media library.
 
-### Wanna make your media library infinitely scalable? Move your big files and uploads directory to the cloud.
+### Wanna make your media library infinitely scalable? Move your uploads directory to the cloud.
 
-Big File Uploads is built to work with [Infinite Uploads](https://wordpress.org/plugins/infinite-uploads/) to make your site's upload directory infinitely scalable. A large WordPress media library can slow down your server and run up the cost of bandwidth and storage with your hosting provider. Move your uploads directory to the Infinite Uploads cloud to save on storage and bandwidth and improve site performance and security. Learn more about [Infinite Uploads cloud storage and content delivery network](https://infiniteuploads.com/?utm_source=wordpress.org&utm_medium=readme&utm_campaign=URLII_readme&utm_term=promo).
+URL Image Importer works with [Infinite Uploads](https://wordpress.org/plugins/infinite-uploads/) to make your site's upload directory infinitely scalable. A large WordPress media library can slow down your server and run up the cost of bandwidth and storage with your hosting provider. Move your uploads directory to the Infinite Uploads cloud to save on storage and bandwidth and improve site performance and security. Learn more about [Infinite Uploads cloud storage and content delivery network](https://infiniteuploads.com/?utm_source=wordpress.org&utm_medium=readme&utm_campaign=URLII_readme&utm_term=promo).
 
 ### Privacy
 
@@ -133,6 +133,18 @@ You can report security bugs through the Wordfence Vulnerability Disclosure Prog
 3. Submit the form. If successful, the image(s) will be added to the Media Library, and you’ll get a link to edit them.
 
 == Changelog ==
+
+= 1.2.6 - 12/07/2026 =
+- Fixed: the post-import card and the large-upload notice now count the full size of big images. They were counting the smaller copy WordPress makes of images over 2560 pixels, so large imports showed about a third of their real size.
+
+= 1.2.5 - 12/07/2026 =
+- New: "Import into folder" option on the URL, CSV, and XML importers. With Infinite Uploads Media Folders connected, imported images go straight into the folder you pick.
+- New: after a large import, a one-time card shows how much you imported and suggests offloading it to Infinite Uploads. Dismiss it once and it stays gone.
+- New: if you upload 100 MB or more to the Media Library within a day, a one-time notice suggests offloading to Infinite Uploads. It never shows when you already offload media to the cloud.
+- Improved: the storage scan results now point out when video takes up most of your library.
+- Improved: import results and the URL mapping export now match the rest of the importer screens.
+- Removed: the old Big File Uploads upgrade notice and the always-on storage line on Media > Add New.
+- Fixed: a broken link in the plugin footer.
 
 = 1.2.4 - 09/29/2026 =
 - Fixed: subscribing to tips from the storage analysis scan now returns you to your results instead of leaving you on the signup confirmation page.

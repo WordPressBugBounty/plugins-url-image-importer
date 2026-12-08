@@ -3,14 +3,14 @@
  *
  * Plugin Name: URL Image Importer
  * Description: A plugin to import multiple images into the WordPress Media Library from URLs.
- * Version: 1.2.4
+ * Version: 1.2.6
  * Author: Infinite Uploads
  * Author URI: https://infiniteuploads.com
  * Text Domain: url-image-importer
  * License: GPL2
  *
  * @package UrlImageImporter
- * @version 1.2.4
+ * @version 1.2.6
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 $upload_dir = wp_upload_dir();
 
 define( 'UIMPTR_PATH', plugin_dir_path( __FILE__ ) );
-define( 'UIMPTR_VERSION', '1.2.4' );
+define( 'UIMPTR_VERSION', '1.2.6' );
 
 // Guard against redefinition. On multisite, WordPress core already defines UPLOADBLOGSDIR
 // (see ms_upload_constants()), and other plugins may define it too; a second unguarded
@@ -946,6 +946,614 @@ function uimptr_parse_image_urls_input( $raw ) {
 }
 
 /**
+ * User meta key that records a "Don't show again" on the post-import card.
+ *
+ * Uses the uimptr_notice_ prefix so the deactivation cleanup removes it.
+ */
+define( 'UIMPTR_IMPORT_UPSELL_META_KEY', 'uimptr_notice_import_complete_upsell' );
+
+/**
+ * Determine whether Infinite Uploads is active on this site.
+ *
+ * @return bool
+ */
+function uimptr_is_infinite_uploads_active() {
+	if ( function_exists( 'is_plugin_active' ) && is_plugin_active( 'infinite-uploads/infinite-uploads.php' ) ) {
+		return true;
+	}
+
+	return function_exists( 'infinite_uploads_init' ) || class_exists( 'Infinite_Uploads' );
+}
+
+/**
+ * Get the size in bytes of an imported attachment's original file.
+ *
+ * Images over the big image threshold (2560px by default) are swapped for a
+ * "-scaled" copy, and the attachment's file and metadata filesize then describe
+ * that copy. The original is still on disk, so measure it directly.
+ *
+ * @param int $attachment_id Attachment ID.
+ * @return int
+ */
+function uimptr_get_attachment_filesize( $attachment_id ) {
+	if ( function_exists( 'wp_get_original_image_path' ) ) {
+		$original = wp_get_original_image_path( $attachment_id );
+		if ( $original && file_exists( $original ) ) {
+			return (int) filesize( $original );
+		}
+	}
+
+	$metadata = wp_get_attachment_metadata( $attachment_id );
+	if ( is_array( $metadata ) && ! empty( $metadata['filesize'] ) ) {
+		return (int) $metadata['filesize'];
+	}
+
+	$file = get_attached_file( $attachment_id );
+	if ( $file && file_exists( $file ) ) {
+		return (int) filesize( $file );
+	}
+
+	return 0;
+}
+
+/**
+ * Build the Infinite Uploads card shown after a finished import.
+ *
+ * Shown only to admins on sites without Infinite Uploads, who have not chosen
+ * "Don't show again", and only when the import added at least the threshold
+ * size (100 MB by default, filterable via uimptr_import_upsell_min_bytes).
+ *
+ * @param int $imported_count Number of files imported.
+ * @param int $imported_bytes Total size of the imported files in bytes.
+ * @return array|null Card text and link, or null when it should not show.
+ */
+function uimptr_get_import_upsell( $imported_count, $imported_bytes ) {
+	$imported_count = (int) $imported_count;
+	$imported_bytes = (int) $imported_bytes;
+
+	if ( $imported_count < 1 || ! current_user_can( 'manage_options' ) || uimptr_is_infinite_uploads_active() ) {
+		return null;
+	}
+
+	if ( get_user_meta( get_current_user_id(), UIMPTR_IMPORT_UPSELL_META_KEY, true ) ) {
+		return null;
+	}
+
+	$min_bytes = (int) apply_filters( 'uimptr_import_upsell_min_bytes', 100 * 1024 * 1024 );
+	if ( $imported_bytes < $min_bytes ) {
+		return null;
+	}
+
+	$pricing_url = class_exists( 'UrlImageImporter\\Admin\\PromoNotices' )
+		? UrlImageImporter\Admin\PromoNotices::get_pricing_url( 'import_complete' )
+		: 'https://infiniteuploads.com/pricing/';
+
+	return array(
+		'headline' => sprintf(
+			/* translators: %1$s: number of imported files, %2$s: their total size, such as 3.1 GB. */
+			_n( 'Added %1$s file (%2$s) to your Media Library.', 'Added %1$s files (%2$s) to your Media Library.', $imported_count, 'url-image-importer' ),
+			number_format_i18n( $imported_count ),
+			size_format( $imported_bytes, 1 )
+		),
+		'message'  => _n( 'Offload it to cloud storage and CDN with Infinite Uploads.', 'Offload them to cloud storage and CDN with Infinite Uploads.', $imported_count, 'url-image-importer' ),
+		'cta'      => __( 'Try Infinite Uploads', 'url-image-importer' ),
+		'url'      => $pricing_url,
+		'icon'     => plugins_url( 'assets/img/iu-logo-blue.svg', __FILE__ ),
+		'dismiss'  => __( "Don't show again", 'url-image-importer' ),
+	);
+}
+
+/**
+ * AJAX endpoint for "Don't show again" on the post-import card.
+ */
+function uimptr_ajax_dismiss_import_upsell() {
+	uimptr_check_ajax_request();
+
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( 'Permission denied' );
+	}
+
+	update_user_meta( get_current_user_id(), UIMPTR_IMPORT_UPSELL_META_KEY, 'dismissed' );
+
+	wp_send_json_success();
+}
+add_action( 'wp_ajax_uimptr_dismiss_import_upsell', 'uimptr_ajax_dismiss_import_upsell' );
+
+/**
+ * State of Infinite Uploads media folders on this site.
+ *
+ * @return string 'available' when imports can be filed into folders,
+ *                'inactive' when Infinite Uploads is not active,
+ *                'unavailable' when it is active but folders are turned off,
+ *                the site is not connected, or the version is older than 3.4.0.
+ */
+function uimptr_get_iu_folders_state() {
+	if ( ! uimptr_is_infinite_uploads_active() ) {
+		return 'inactive';
+	}
+
+	$helper  = 'ClikIT\\InfiniteUploads\\InfiniteUploadsHelper';
+	$folders = 'ClikIT\\InfiniteUploads\\MediaFolders';
+
+	if (
+		class_exists( $helper ) && method_exists( $helper, 'is_media_folders_enabled' ) && $helper::is_media_folders_enabled()
+		&& class_exists( $folders ) && method_exists( $folders, 'get_folder_overview' ) && method_exists( $folders, 'assign_attachment_to_folder' )
+	) {
+		return 'available';
+	}
+
+	return 'unavailable';
+}
+
+/**
+ * Infinite Uploads folders an import can be filed into.
+ *
+ * @return array Folder paths keyed by folder ID, empty when folders are not available.
+ */
+function uimptr_get_iu_folder_options() {
+	if ( 'available' !== uimptr_get_iu_folders_state() ) {
+		return array();
+	}
+
+	try {
+		$class    = 'ClikIT\\InfiniteUploads\\MediaFolders';
+		$overview = $class::get_instance()->get_folder_overview();
+	} catch ( Throwable $e ) {
+		error_log( 'URL Image Importer: Could not read Infinite Uploads folders: ' . $e->getMessage() );
+		return array();
+	}
+
+	$options = array();
+	$folders = is_array( $overview ) && isset( $overview['folders'] ) ? (array) $overview['folders'] : array();
+	foreach ( $folders as $folder ) {
+		$folder_id = isset( $folder['id'] ) ? (int) $folder['id'] : 0;
+		if ( $folder_id > 0 ) {
+			$options[ $folder_id ] = (string) ( $folder['path'] ?? ( $folder['name'] ?? '' ) );
+		}
+	}
+
+	return $options;
+}
+
+/**
+ * Validate a requested import folder against the site's Infinite Uploads folders.
+ *
+ * @param mixed $folder_id Requested folder ID.
+ * @return int The folder ID, or 0 when it is not a folder this site has.
+ */
+function uimptr_resolve_import_folder_id( $folder_id ) {
+	$folder_id = (int) $folder_id;
+	if ( $folder_id < 1 ) {
+		return 0;
+	}
+
+	$options = uimptr_get_iu_folder_options();
+
+	return isset( $options[ $folder_id ] ) ? $folder_id : 0;
+}
+
+/**
+ * File an imported attachment into an Infinite Uploads folder.
+ *
+ * @param int $attachment_id Attachment ID.
+ * @param int $folder_id     Validated folder ID.
+ * @return bool Whether the attachment was filed.
+ */
+function uimptr_assign_attachment_to_iu_folder( $attachment_id, $folder_id ) {
+	$attachment_id = (int) $attachment_id;
+	$folder_id     = (int) $folder_id;
+
+	if ( $attachment_id < 1 || $folder_id < 1 || 'available' !== uimptr_get_iu_folders_state() ) {
+		return false;
+	}
+
+	try {
+		$class = 'ClikIT\\InfiniteUploads\\MediaFolders';
+		$class::get_instance()->assign_attachment_to_folder( $attachment_id, $folder_id );
+	} catch ( Throwable $e ) {
+		error_log( 'URL Image Importer: Could not file attachment ' . $attachment_id . ' into Infinite Uploads folder ' . $folder_id . ': ' . $e->getMessage() );
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * Render the "Import into folder" option for an import tab.
+ *
+ * With Infinite Uploads folders available it is a working folder picker.
+ * Otherwise it is a disabled picker labelled Infinite Uploads that explains
+ * itself when clicked.
+ *
+ * @param string $type Import type: url, xml or csv.
+ */
+function uimptr_render_folder_option( $type ) {
+	$type      = sanitize_key( $type );
+	$state     = uimptr_get_iu_folders_state();
+	$select_id = $type . '_folder_id';
+	$help_id   = $type . '-folder-help';
+	$logo_url  = plugins_url( 'assets/img/iu-logo-blue.svg', __FILE__ );
+
+	if ( 'available' === $state ) {
+		$options = uimptr_get_iu_folder_options();
+		?>
+		<div class="uimptr-folder-option">
+			<label for="<?php echo esc_attr( $select_id ); ?>"><?php esc_html_e( 'Import into folder', 'url-image-importer' ); ?></label>
+			<select id="<?php echo esc_attr( $select_id ); ?>" name="<?php echo esc_attr( $select_id ); ?>">
+				<option value="0"><?php esc_html_e( 'Current upload folder', 'url-image-importer' ); ?></option>
+				<?php foreach ( $options as $folder_id => $path ) : ?>
+					<option value="<?php echo esc_attr( $folder_id ); ?>"><?php echo esc_html( $path ); ?></option>
+				<?php endforeach; ?>
+			</select>
+			<span class="uimptr-iu-badge"><img src="<?php echo esc_url( $logo_url ); ?>" alt="" width="12" height="12" /><?php esc_html_e( 'Infinite Uploads', 'url-image-importer' ); ?></span>
+			<?php if ( empty( $options ) ) : ?>
+				<span class="uimptr-folder-option__hint"><?php esc_html_e( 'No folders yet. Create one in Media > Library.', 'url-image-importer' ); ?></span>
+			<?php endif; ?>
+		</div>
+		<?php
+		return;
+	}
+
+	if ( 'inactive' === $state ) {
+		$message   = __( 'Infinite Uploads adds media folders to your library. With it, files you import here go straight into the folder you pick.', 'url-image-importer' );
+		$link_url  = class_exists( 'UrlImageImporter\\Admin\\PromoNotices' )
+			? UrlImageImporter\Admin\PromoNotices::get_pricing_url( 'import_folder' )
+			: 'https://infiniteuploads.com/pricing/';
+		$link_text = __( 'Learn about Infinite Uploads', 'url-image-importer' );
+		$new_tab   = true;
+	} else {
+		$message   = __( 'To pick a folder here, turn on media folders in Infinite Uploads. Folders need the site connected to your Infinite Uploads account and Infinite Uploads 3.4 or later.', 'url-image-importer' );
+		$link_url  = is_multisite() ? network_admin_url( 'admin.php?page=infinite_uploads' ) : admin_url( 'admin.php?page=infinite_uploads' );
+		$link_text = __( 'Open Infinite Uploads settings', 'url-image-importer' );
+		$new_tab   = false;
+	}
+	?>
+	<div class="uimptr-folder-option is-locked">
+		<label for="<?php echo esc_attr( $select_id ); ?>"><?php esc_html_e( 'Import into folder', 'url-image-importer' ); ?></label>
+		<select id="<?php echo esc_attr( $select_id ); ?>" disabled aria-describedby="<?php echo esc_attr( $help_id ); ?>">
+			<option><?php esc_html_e( 'Choose a folder', 'url-image-importer' ); ?></option>
+		</select>
+		<button type="button" class="uimptr-iu-badge uimptr-folder-option__toggle" aria-expanded="false" aria-controls="<?php echo esc_attr( $help_id ); ?>"><img src="<?php echo esc_url( $logo_url ); ?>" alt="" width="12" height="12" /><?php esc_html_e( 'Infinite Uploads', 'url-image-importer' ); ?></button>
+		<p id="<?php echo esc_attr( $help_id ); ?>" class="uimptr-folder-option__help" hidden>
+			<?php echo esc_html( $message ); ?>
+			<a href="<?php echo esc_url( $link_url ); ?>"<?php echo $new_tab ? ' target="_blank" rel="noopener noreferrer"' : ''; ?>><?php echo esc_html( $link_text ); ?></a>
+		</p>
+	</div>
+	<?php
+}
+
+/**
+ * Format a byte count for notice text: one decimal, without a trailing ".0"
+ * (312 MB, 4.2 GB, 6 GB).
+ *
+ * @param int $bytes Size in bytes.
+ * @return string
+ */
+function uimptr_format_size_short( $bytes ) {
+	return preg_replace( '/[.,]0(?=\s)/', '', size_format( $bytes, 1 ) );
+}
+
+/**
+ * Text for the Infinite Uploads card on the storage scan results.
+ *
+ * When the scan finds at least 1 GB of video (filterable via
+ * uimptr_scan_video_upsell_min_bytes), the card leads with how much of the
+ * library is video, since serving video is where a CDN helps most. Otherwise
+ * it keeps the general storage copy.
+ *
+ * @param mixed $scan_results The uimptr_file_scan site option.
+ * @return array Card title, text, and the utm_campaign for its link.
+ */
+function uimptr_get_scan_upsell( $scan_results ) {
+	$types = is_array( $scan_results ) && isset( $scan_results['types'] ) && is_array( $scan_results['types'] )
+		? $scan_results['types']
+		: array();
+
+	// Scans store each type as an object (file system scan) or an array (database scan).
+	$size_of = static function ( $meta ) {
+		if ( is_object( $meta ) ) {
+			return isset( $meta->size ) ? (int) $meta->size : 0;
+		}
+
+		return is_array( $meta ) && isset( $meta['size'] ) ? (int) $meta['size'] : 0;
+	};
+
+	$total_bytes = 0;
+	foreach ( $types as $meta ) {
+		$total_bytes += $size_of( $meta );
+	}
+	$video_bytes = isset( $types['video'] ) ? $size_of( $types['video'] ) : 0;
+	$min_bytes   = (int) apply_filters( 'uimptr_scan_video_upsell_min_bytes', 1024 * 1024 * 1024 );
+
+	if ( $video_bytes > 0 && $video_bytes >= $min_bytes ) {
+		return array(
+			'title'    => sprintf(
+				/* translators: %1$s: size of the video files, such as 4.2 GB. %2$s: size of the whole library, such as 6 GB. */
+				__( 'Video is %1$s of your %2$s library.', 'url-image-importer' ),
+				uimptr_format_size_short( $video_bytes ),
+				uimptr_format_size_short( $total_bytes )
+			),
+			'text'     => __( 'Infinite Uploads serves video from its CDN instead of your server, so it stops using your hosting storage and bandwidth.', 'url-image-importer' ),
+			'campaign' => 'scan_results_video',
+		);
+	}
+
+	return array(
+		'title'    => __( 'Want unlimited storage space?', 'url-image-importer' ),
+		'text'     => __( 'Move your media files to the Infinite Uploads cloud to save storage space, bandwidth, improve performance, and free you from hosting limits.', 'url-image-importer' ),
+		'campaign' => 'scan_results',
+	);
+}
+
+/**
+ * User meta keys for the notice after large uploads through the WordPress
+ * uploader. Both use the uimptr_notice_ prefix so the deactivation cleanup
+ * removes them.
+ */
+define( 'UIMPTR_UPLOAD_UPSELL_META_KEY', 'uimptr_notice_upload_upsell' );
+define( 'UIMPTR_UPLOAD_WINDOW_META_KEY', 'uimptr_notice_upload_window' );
+
+/**
+ * Whether media on this site is already offloaded, by Infinite Uploads or
+ * another offload plugin (filterable via uimptr_offload_plugins).
+ *
+ * @return bool
+ */
+function uimptr_is_media_offloaded() {
+	if ( uimptr_is_infinite_uploads_active() ) {
+		return true;
+	}
+
+	if ( ! function_exists( 'is_plugin_active' ) ) {
+		return false;
+	}
+
+	$plugins = (array) apply_filters(
+		'uimptr_offload_plugins',
+		array(
+			'amazon-s3-and-cloudfront/wordpress-s3.php',
+			'amazon-s3-and-cloudfront-pro/amazon-s3-and-cloudfront-pro.php',
+			'ilab-media-tools/ilab-media-tools.php',
+			'ilab-media-tools-premium/ilab-media-tools.php',
+			'wp-stateless/wp-stateless-media.php',
+			'cloudinary-image-management-and-manipulation-in-the-cloud-cdn/cloudinary.php',
+		)
+	);
+	foreach ( $plugins as $plugin ) {
+		if ( is_plugin_active( $plugin ) ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Whether the current user can get the large-upload notice: an admin, on a
+ * site whose media is not offloaded, without the Big File Uploads plugin
+ * (which shows its own Infinite Uploads line on the upload screens), who has
+ * not chosen "Don't show again".
+ *
+ * @return bool
+ */
+function uimptr_upload_upsell_allowed() {
+	if ( ! current_user_can( 'manage_options' ) || uimptr_is_media_offloaded() ) {
+		return false;
+	}
+
+	if ( class_exists( 'TuxedoBigFileUploads' ) || ( function_exists( 'is_plugin_active' ) && is_plugin_active( 'tuxedo-big-file-uploads/tuxedo_big_file_uploads.php' ) ) ) {
+		return false;
+	}
+
+	return ! get_user_meta( get_current_user_id(), UIMPTR_UPLOAD_UPSELL_META_KEY, true );
+}
+
+/**
+ * The user's running upload total for the current window (24 hours by
+ * default, filterable via uimptr_upload_upsell_window). A new window starts
+ * when the last one has run out.
+ *
+ * @param int $user_id User ID.
+ * @return array start (timestamp), bytes, and state: counting, pending (the
+ *               notice is due) or shown.
+ */
+function uimptr_get_upload_window( $user_id ) {
+	$window = get_user_meta( $user_id, UIMPTR_UPLOAD_WINDOW_META_KEY, true );
+	$length = (int) apply_filters( 'uimptr_upload_upsell_window', DAY_IN_SECONDS );
+
+	if ( ! is_array( $window ) || ! isset( $window['start'], $window['bytes'], $window['state'] ) || time() - (int) $window['start'] > $length ) {
+		return array(
+			'start' => time(),
+			'bytes' => 0,
+			'state' => 'counting',
+		);
+	}
+
+	return $window;
+}
+
+/**
+ * Whether this request is an upload from the WordPress uploader: async-upload.php,
+ * the media modal's upload-attachment request, or the chunked upload handler
+ * (bfu_chunker) that the bundled Big File Uploads class routes uploads through.
+ *
+ * @return bool
+ */
+function uimptr_is_uploader_request() {
+	global $pagenow;
+
+	if ( 'async-upload.php' === $pagenow ) {
+		return true;
+	}
+
+	$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
+
+	return defined( 'DOING_AJAX' ) && DOING_AJAX && in_array( $action, array( 'upload-attachment', 'bfu_chunker' ), true );
+}
+
+/**
+ * Count a file uploaded through the classic WordPress uploader (Media > Add
+ * New, the Media Library and the media modal before WordPress 7.2). URL Image
+ * Importer's own imports, which have their own card, and other plugins'
+ * attachments are left out.
+ *
+ * @param int $attachment_id Attachment ID.
+ */
+function uimptr_track_uploaded_bytes( $attachment_id ) {
+	if ( uimptr_is_uploader_request() ) {
+		uimptr_add_uploaded_bytes( $attachment_id );
+	}
+}
+add_action( 'add_attachment', 'uimptr_track_uploaded_bytes' );
+
+/**
+ * Count a file uploaded through the REST API media endpoint, which WordPress
+ * 7.2's upload pipeline uses on Media > Add New, the Media Library and the
+ * block editor.
+ *
+ * @param WP_Post         $attachment Inserted attachment.
+ * @param WP_REST_Request $request    Request.
+ * @param bool            $creating   True when the attachment was just created.
+ */
+function uimptr_track_rest_uploaded_bytes( $attachment, $request, $creating ) {
+	if ( $creating && $attachment instanceof WP_Post ) {
+		uimptr_add_uploaded_bytes( $attachment->ID );
+	}
+}
+add_action( 'rest_after_insert_attachment', 'uimptr_track_rest_uploaded_bytes', 10, 3 );
+
+/**
+ * Add an uploaded file to the admin's upload total, and mark the notice due
+ * when the total reaches 100 MB (filterable via uimptr_upload_upsell_min_bytes).
+ *
+ * @param int $attachment_id Attachment ID.
+ */
+function uimptr_add_uploaded_bytes( $attachment_id ) {
+	if ( ! uimptr_upload_upsell_allowed() ) {
+		return;
+	}
+
+	$bytes = uimptr_get_attachment_filesize( $attachment_id );
+	if ( $bytes < 1 ) {
+		return;
+	}
+
+	$user_id          = get_current_user_id();
+	$window           = uimptr_get_upload_window( $user_id );
+	$window['bytes'] += $bytes;
+
+	if ( 'counting' === $window['state'] && $window['bytes'] >= (int) apply_filters( 'uimptr_upload_upsell_min_bytes', 100 * 1024 * 1024 ) ) {
+		$window['state'] = 'pending';
+	}
+
+	update_user_meta( $user_id, UIMPTR_UPLOAD_WINDOW_META_KEY, $window );
+}
+
+/**
+ * Return the large-upload notice if it is due, and mark it shown so it
+ * appears once per window.
+ *
+ * @return array|null Notice text and link, or null when nothing is due.
+ */
+function uimptr_take_upload_upsell() {
+	if ( ! uimptr_upload_upsell_allowed() ) {
+		return null;
+	}
+
+	$user_id = get_current_user_id();
+	$window  = uimptr_get_upload_window( $user_id );
+	if ( 'pending' !== $window['state'] ) {
+		return null;
+	}
+
+	$window['state'] = 'shown';
+	update_user_meta( $user_id, UIMPTR_UPLOAD_WINDOW_META_KEY, $window );
+
+	$pricing_url = class_exists( 'UrlImageImporter\\Admin\\PromoNotices' )
+		? UrlImageImporter\Admin\PromoNotices::get_pricing_url( 'upload_notice' )
+		: 'https://infiniteuploads.com/pricing/';
+
+	return array(
+		'headline' => sprintf(
+			/* translators: %s: total size uploaded, such as 312 MB. */
+			__( 'You just uploaded %s to your Media Library.', 'url-image-importer' ),
+			uimptr_format_size_short( $window['bytes'] )
+		),
+		'message'  => __( 'Consider offloading it to Infinite Uploads, so it is stored in the cloud and served from a CDN instead of your server.', 'url-image-importer' ),
+		'cta'      => __( 'Try Infinite Uploads', 'url-image-importer' ),
+		'url'      => $pricing_url,
+		'icon'     => plugins_url( 'assets/img/iu-logo-blue.svg', __FILE__ ),
+		'dismiss'  => __( "Don't show again", 'url-image-importer' ),
+	);
+}
+
+/**
+ * AJAX: the large-upload notice, checked when uploads finish.
+ */
+function uimptr_ajax_upload_upsell_status() {
+	uimptr_check_ajax_request();
+
+	wp_send_json_success( uimptr_take_upload_upsell() );
+}
+add_action( 'wp_ajax_uimptr_upload_upsell_status', 'uimptr_ajax_upload_upsell_status' );
+
+/**
+ * AJAX: "Don't show again" on the large-upload notice.
+ */
+function uimptr_ajax_dismiss_upload_upsell() {
+	uimptr_check_ajax_request();
+
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( 'Permission denied' );
+	}
+
+	update_user_meta( get_current_user_id(), UIMPTR_UPLOAD_UPSELL_META_KEY, 'dismissed' );
+
+	wp_send_json_success();
+}
+add_action( 'wp_ajax_uimptr_dismiss_upload_upsell', 'uimptr_ajax_dismiss_upload_upsell' );
+
+/**
+ * Load the large-upload notice script on Media > Add New and the Media Library.
+ *
+ * @param string $hook_suffix Current admin screen.
+ */
+function uimptr_enqueue_upload_upsell( $hook_suffix ) {
+	if ( ! in_array( $hook_suffix, array( 'upload.php', 'media-new.php' ), true ) || ! uimptr_upload_upsell_allowed() ) {
+		return;
+	}
+
+	$style = plugin_dir_path( __FILE__ ) . 'assets/css/upload-upsell.css';
+	wp_enqueue_style(
+		'uimptr-upload-upsell',
+		plugins_url( 'assets/css/upload-upsell.css', __FILE__ ),
+		array(),
+		file_exists( $style ) ? filemtime( $style ) : UIMPTR_VERSION
+	);
+
+	$script = plugin_dir_path( __FILE__ ) . 'assets/js/upload-upsell.js';
+	wp_enqueue_script(
+		'uimptr-upload-upsell',
+		plugins_url( 'assets/js/upload-upsell.js', __FILE__ ),
+		array( 'jquery' ),
+		file_exists( $script ) ? filemtime( $script ) : UIMPTR_VERSION,
+		true
+	);
+	wp_localize_script(
+		'uimptr-upload-upsell',
+		'uimptrUploadUpsell',
+		array(
+			'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
+			'nonce'      => uimptr_create_ajax_nonce(),
+			'nonceField' => uimptr_get_ajax_nonce_field(),
+			// Due from uploads made elsewhere, such as the media modal in the classic editor.
+			'notice'     => uimptr_take_upload_upsell(),
+		)
+	);
+}
+add_action( 'admin_enqueue_scripts', 'uimptr_enqueue_upload_upsell' );
+
+/**
  * Render the Infinite Uploads Pro feature upsell grid.
  *
  * Rendered once per page, beneath the storage analysis section (not inside the
@@ -1212,6 +1820,9 @@ function uimptr_import_images_url_page() {
 		// Reset URL Image Importer specific notices
 		delete_user_meta( get_current_user_id(), 'uimptr_notice_infinite_uploads_promo' );
 		delete_user_meta( get_current_user_id(), 'uimptr_notice_big_file_form_uploads_promo' );
+		delete_user_meta( get_current_user_id(), UIMPTR_IMPORT_UPSELL_META_KEY );
+		delete_user_meta( get_current_user_id(), UIMPTR_UPLOAD_UPSELL_META_KEY );
+		delete_user_meta( get_current_user_id(), UIMPTR_UPLOAD_WINDOW_META_KEY );
 		
 		// Reset legacy notices if they exist
 		delete_user_option( get_current_user_id(), 'bfu_notice_dismissed' );
@@ -1327,6 +1938,8 @@ function uimptr_import_images_url_page() {
 									<input type="checkbox" name="url_preserve_dates" id="url_preserve_dates" style="margin-right: 8px;">
 									<?php esc_html_e( 'Preserve original dates (if available) instead of importing as current date', 'url-image-importer' ); ?>
 								</label>
+								<br />
+								<?php uimptr_render_folder_option( 'url' ); ?>
 						</div>
 					</div>
 					<div class="row justify-content-center mb-2">
@@ -1405,6 +2018,8 @@ function uimptr_import_images_url_page() {
 									<input type="checkbox" name="xml_preserve_dates" id="xml_preserve_dates" />
 									<?php esc_html_e( 'Preserve original dates instead of importing as current date', 'url-image-importer' ); ?>
 								</label>
+								<br />
+								<?php uimptr_render_folder_option( 'xml' ); ?>
 						</div>
 					</div>
 					
@@ -1483,6 +2098,8 @@ function uimptr_import_images_url_page() {
 									<input type="checkbox" name="csv_preserve_dates" id="csv_preserve_dates" />
 									<?php esc_html_e( 'Preserve original dates instead of importing as current date', 'url-image-importer' ); ?>
 								</label>
+								<br />
+								<?php uimptr_render_folder_option( 'csv' ); ?>
 						</div>
 					</div>
 				</div>
@@ -1811,8 +2428,18 @@ function uimptr_import_images_url_page() {
 
 				return {
 					preserveDates: $('#' + type + '_preserve_dates').is(':checked'),
+					folderId: getImportFolderId(type),
 					forceReimport: forceReimport
 				};
+			}
+
+			// Infinite Uploads folder chosen in the tab's "Import into folder" picker (0 = none).
+			function getImportFolderId(type) {
+				var $folder = $('#' + type + '_folder_id');
+				if (!$folder.length || $folder.prop('disabled')) {
+					return 0;
+				}
+				return parseInt($folder.val(), 10) || 0;
 			}
 
 			function processBatchImport(batchId, urls, startIndex, type, importOptions, retryCount) {
@@ -1827,7 +2454,8 @@ function uimptr_import_images_url_page() {
 					batch_size: 1, // One URL per request so a host 500/timeout does not discard a whole chunk
 					import_type: type,
 					preserve_dates: importOptions.preserveDates,
-					force_reimport: importOptions.forceReimport
+					force_reimport: importOptions.forceReimport,
+					folder_id: importOptions.folderId || 0
 				};
 
 			// Send URL payload only on the first request to reduce request size for large imports.
@@ -1876,7 +2504,8 @@ function uimptr_import_images_url_page() {
 								available: !!data.mapping_available,
 								rows: data.mapping_rows || 0,
 								batchId: data.mapping_batch_id || '',
-								skipped: data.stats ? data.stats.skipped : finalSkipped.length
+								skipped: data.stats ? data.stats.skipped : finalSkipped.length,
+								upsell: data.import_upsell || null
 							};
 							
 							finishImport(type, totalImported, totalErrors, results, mappingData);
@@ -2219,13 +2848,17 @@ function uimptr_import_images_url_page() {
 
 			if (mappingData && mappingData.available && mappingData.batchId && mappingData.rows > 0) {
 				var downloadUrl = getMappingDownloadUrl(mappingData.batchId);
-				var exportHtml = '<div class="notice notice-success"><p>' +
+				var exportHtml = '<div class="notice notice-success"><p><span>' +
 					'<?php esc_html_e( 'URL mapping export is ready:', 'url-image-importer' ); ?> ' +
-					mappingData.rows + ' <?php esc_html_e( 'rows', 'url-image-importer' ); ?>.' +
-					' <a class="button button-secondary" style="margin-left: 10px;" href="' + downloadUrl + '">' +
+					mappingData.rows + ' <?php esc_html_e( 'rows', 'url-image-importer' ); ?>.</span>' +
+					' <a class="uimptr-result-action" href="' + downloadUrl + '">' +
 					'<?php esc_html_e( 'Download URL Mapping CSV', 'url-image-importer' ); ?>' +
 					'</a></p></div>';
 				$resultsContainer.append(exportHtml);
+			}
+
+			if (!importCanceled && mappingData && mappingData.upsell) {
+				$resultsContainer.append(buildImportUpsellCard(mappingData.upsell));
 			}
 			
 			$('#start-' + type + '-import').prop('disabled', false);
@@ -2236,6 +2869,46 @@ function uimptr_import_images_url_page() {
 			activeImportBatchId = null;
 			activeImportType = null;
 		}
+		
+		// Infinite Uploads card shown after a large import. The server decides
+		// whether it shows; text is inserted with .text() so it is never parsed as HTML.
+		function buildImportUpsellCard(upsell) {
+			var $card = $('<div class="uimptr-import-upsell"></div>');
+			$('<span class="uimptr-import-upsell__icon" aria-hidden="true"></span>')
+				.append($('<img alt="" width="28" height="28" />').attr('src', upsell.icon))
+				.appendTo($card);
+			$('<p class="uimptr-import-upsell__text"></p>')
+				.append($('<strong></strong>').text(upsell.headline))
+				.append(document.createTextNode(upsell.message))
+				.appendTo($card);
+			var $actions = $('<div class="uimptr-import-upsell__actions"></div>').appendTo($card);
+			$('<a class="btn btn-primary text-nowrap" target="_blank" rel="noopener noreferrer"></a>')
+				.attr('href', upsell.url)
+				.text(upsell.cta)
+				.appendTo($actions);
+			$('<button type="button" class="uimptr-import-upsell__dismiss"></button>')
+				.text(upsell.dismiss)
+				.appendTo($actions);
+			return $card;
+		}
+
+		// Locked "Import into folder" option: a click anywhere on it shows or hides the explanation.
+		$(document).on('click', '.uimptr-folder-option.is-locked', function(event) {
+			if ($(event.target).closest('.uimptr-folder-option__help').length) {
+				return;
+			}
+			var $help = $(this).find('.uimptr-folder-option__help');
+			var opening = $help.prop('hidden');
+			$help.prop('hidden', !opening);
+			$(this).find('.uimptr-folder-option__toggle').attr('aria-expanded', opening ? 'true' : 'false');
+		});
+
+		$(document).on('click', '.uimptr-import-upsell__dismiss', function() {
+			$('.uimptr-import-upsell').remove();
+			var payload = { action: 'uimptr_dismiss_import_upsell' };
+			payload[uimptr_ajax.nonce_field] = uimptr_ajax.nonce;
+			$.post(uimptr_ajax.ajax_url, payload);
+		});
 		
 		// CSV Import functionality
 		$('#start-csv-import').click(function() {
@@ -4451,6 +5124,7 @@ function uimptr_process_batch_import_request() {
 		'success' => 0,
 		'failed' => 0,
 		'skipped' => 0,
+		'bytes' => 0,
 		'skipped_messages' => array()
 	);
 
@@ -4458,12 +5132,23 @@ function uimptr_process_batch_import_request() {
 		$batch_stats['skipped_messages'] = array();
 	}
 
+	if ( ! isset( $batch_stats['bytes'] ) ) {
+		$batch_stats['bytes'] = 0;
+	}
+
+	// The import folder is validated once, on the first request, and kept with the batch.
+	if ( 0 === $start_index ) {
+		$batch_stats['folder_id'] = uimptr_resolve_import_folder_id( $_POST['folder_id'] ?? 0 );
+	}
+	$import_folder_id = isset( $batch_stats['folder_id'] ) ? (int) $batch_stats['folder_id'] : 0;
+
 	$allow_google_drive = in_array( $import_type, array( 'url', 'csv' ), true );
 	
 	// Initialize batch counters
 	$batch_success = 0;
 	$batch_failed = 0;
 	$batch_skipped = 0;
+	$batch_bytes = 0;
 	
 	// Process batch
 	for ( $i = $start_index; $i < $end_index; $i++ ) {
@@ -4536,6 +5221,11 @@ function uimptr_process_batch_import_request() {
 		}
 		
 		$batch_success++;
+		$batch_bytes += uimptr_get_attachment_filesize( $attachment_id );
+
+		if ( $import_folder_id > 0 ) {
+			uimptr_assign_attachment_to_iu_folder( $attachment_id, $import_folder_id );
+		}
 		
 		// Note: Metadata (title, description, date) is already set in uimptr_import_image_from_url()
 		// No additional updates needed here to avoid overriding the original date
@@ -4564,6 +5254,7 @@ function uimptr_process_batch_import_request() {
 	$batch_stats['success'] += $batch_success;
 	$batch_stats['failed'] += $batch_failed;
 	$batch_stats['skipped'] += $batch_skipped;
+	$batch_stats['bytes'] += $batch_bytes;
 	
 	$processed = $end_index;
 	$progress = ( $processed / $total_urls ) * 100;
@@ -4611,6 +5302,7 @@ function uimptr_process_batch_import_request() {
 		'mapping_available' => $mapping_available,
 		'mapping_rows' => $mapping_rows,
 		'mapping_batch_id' => $mapping_available ? $batch_id : '',
+		'import_upsell' => $is_complete ? uimptr_get_import_upsell( $batch_stats['success'], $batch_stats['bytes'] ) : null,
 	) );
 }
 add_action( 'wp_ajax_uimptr_batch_import', 'uimptr_ajax_batch_import' );

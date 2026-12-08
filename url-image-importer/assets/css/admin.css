@@ -1817,3 +1817,275 @@ body.uimptr-modal-open {
     text-align: center;
   }
 }
+
+/* ==========================================================================
+   Import results
+   Replaces the WordPress notice boxes in the results area with quiet rows
+   that match the page: white, #e6eef4 border, small status icon.
+   ========================================================================== */
+#url-import-results .notice,
+#xml-import-results .notice,
+#csv-import-results .notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid #e6eef4;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+#url-import-results .notice::before,
+#xml-import-results .notice::before,
+#csv-import-results .notice::before {
+  flex: 0 0 auto;
+  font-family: dashicons;
+  font-size: 18px;
+  line-height: 1;
+  content: "\f348";
+  color: #26a9e0;
+}
+
+#url-import-results .notice-success::before,
+#xml-import-results .notice-success::before,
+#csv-import-results .notice-success::before {
+  content: "\f12a";
+  color: #28a745;
+}
+
+#url-import-results .notice-error::before,
+#xml-import-results .notice-error::before,
+#csv-import-results .notice-error::before {
+  content: "\f153";
+  color: #dc3545;
+}
+
+#url-import-results .notice-warning::before,
+#xml-import-results .notice-warning::before,
+#csv-import-results .notice-warning::before {
+  content: "\f534";
+  color: #6c757d;
+}
+
+#url-import-results .notice p,
+#xml-import-results .notice p,
+#csv-import-results .notice p {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #5b6b7b;
+  word-break: break-word;
+}
+
+#url-import-results .uimptr-result-action,
+#xml-import-results .uimptr-result-action,
+#csv-import-results .uimptr-result-action {
+  margin-left: auto;
+  padding: 4px 16px;
+  border: 1px solid #26a9e0;
+  border-radius: 24px;
+  background: #ffffff;
+  color: #26a9e0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+#url-import-results .uimptr-result-action:hover,
+#url-import-results .uimptr-result-action:focus,
+#xml-import-results .uimptr-result-action:hover,
+#xml-import-results .uimptr-result-action:focus,
+#csv-import-results .uimptr-result-action:hover,
+#csv-import-results .uimptr-result-action:focus {
+  text-decoration: none;
+  background: #26a9e0;
+  color: #ffffff;
+  box-shadow: none;
+  border-radius: 24px;
+}
+
+/* Infinite Uploads card after a large import. Same look as the scan
+   results card (.uimptr-results__upgrade), sized for the results area. */
+.uimptr-import-upsell {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #f3f8fd;
+}
+
+.uimptr-import-upsell__icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.07);
+}
+
+.uimptr-import-upsell__icon img {
+  width: 28px;
+  height: 28px;
+}
+
+.uimptr-import-upsell__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #5b6b7b;
+}
+
+.uimptr-import-upsell__text strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2d3d;
+}
+
+.uimptr-import-upsell__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.uimptr-import-upsell .btn-primary {
+  margin: 0;
+  padding: .4rem 1.4rem;
+  font-size: 14px;
+}
+
+.uimptr-import-upsell__dismiss {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8a92a2;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.uimptr-import-upsell__dismiss:hover,
+.uimptr-import-upsell__dismiss:focus {
+  color: #5b6b7b;
+  text-decoration: underline;
+}
+
+@media (max-width: 782px) {
+  .uimptr-import-upsell {
+    flex-wrap: wrap;
+  }
+  .uimptr-import-upsell__actions {
+    width: 100%;
+  }
+}
+
+/* ==========================================================================
+   "Import into folder" option. A working Infinite Uploads folder picker when
+   folders are available, otherwise a disabled picker that explains itself.
+   ========================================================================== */
+.uimptr-folder-option {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  max-width: 540px;
+  margin-top: 10px;
+  font-size: 14px;
+  text-align: left;
+}
+
+.uimptr-folder-option label {
+  margin: 0;
+}
+
+.uimptr-folder-option select {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+.uimptr-folder-option.is-locked {
+  cursor: pointer;
+}
+
+.uimptr-folder-option.is-locked label {
+  color: #8a92a2;
+  cursor: pointer;
+}
+
+/* Let clicks on the disabled picker reach the row, which shows the explanation. */
+.uimptr-folder-option.is-locked select {
+  pointer-events: none;
+}
+
+.uimptr-iu-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 24px;
+  background: #e8f6fc;
+  color: #1a8fc1;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.uimptr-iu-badge img {
+  width: 12px;
+  height: 12px;
+}
+
+button.uimptr-iu-badge {
+  cursor: pointer;
+}
+
+button.uimptr-iu-badge:hover,
+button.uimptr-iu-badge:focus {
+  background: #d4effa;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(38, 169, 224, 0.4);
+}
+
+.uimptr-folder-option__help {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 2px 0 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f3f8fd;
+  color: #5b6b7b;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: default;
+}
+
+.uimptr-folder-option__help a {
+  color: #26a9e0;
+  font-weight: 600;
+}
+
+.uimptr-folder-option__hint {
+  font-size: 12px;
+  color: #8a92a2;
+}

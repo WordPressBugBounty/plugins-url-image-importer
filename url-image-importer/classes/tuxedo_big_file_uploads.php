@@ -92,15 +92,7 @@ class UrlBigFileUploads {
 
 		if ( is_main_site() ) {
 			add_action( 'wp_ajax_bfu_file_scan', [ &$this, 'ajax_file_scan' ] );
-			add_action( 'wp_ajax_bfu_upload_dismiss', [ &$this, 'ajax_upload_dismiss' ] );
-			add_action( 'wp_ajax_bfu_upgrade_dismiss', [ &$this, 'ajax_upgrade_dismiss' ] );
 			add_action( 'wp_ajax_bfu_subscribe_dismiss', [ &$this, 'ajax_subscribe_dismiss' ] );
-		}
-
-		if ( is_multisite() ) {
-			add_action( 'network_admin_notices', [ &$this, 'upgrade_notice' ] );
-		} else {
-			add_action( 'admin_notices', [ &$this, 'upgrade_notice' ] );
 		}
 
 		/**
@@ -341,89 +333,8 @@ class UrlBigFileUploads {
 			});
 
 			jQuery(".max-upload-size").append(' <small><a style="text-decoration:none;" href="<?php echo esc_url( $this->settings_url() ); ?>"><?php esc_html_e( 'Change', 'tuxedo-big-file-uploads' ); ?></a></small>');
-		<?php
-		$dismissed = get_user_option( 'bfu_notice_dismissed', get_current_user_id() );
-		if ( ! class_exists( 'Infinite_Uploads' ) && ! $dismissed ) {
-			?>
-			(function ($) {
-				'use strict';
-				$(".max-upload-size").after('<span class="bfu-upload-notice"><small><?php esc_html_e( 'Want unlimited storage space?', 'tuxedo-big-file-uploads' ); ?> <a href="<?php echo esc_url( $this->settings_url() ); ?>#upgrade-modal"><?php esc_html_e( 'Move your media files to the Infinite Uploads cloud', 'tuxedo-big-file-uploads' ); ?>.</a></small><a style="width:12px;height:12px;font-size:12px;vertical-align:middle;" class="dashicons dashicons-no" title="<?php esc_attr_e( 'Dismiss', 'tuxedo-big-file-uploads' ); ?>" href="#"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss', 'tuxedo-big-file-uploads' ); ?></span></a></span>');
-				$(function () {
-					var $notice = $('.bfu-upload-notice');
-					$notice.children('a.dashicons').on('click', function (event, el) {
-						$.get(ajaxurl + '?action=bfu_upload_dismiss');
-						$notice.hide();
-					});
-				});
-			})(jQuery);
-			<?php
-		}
-		?>
 		</script>
 		<?php
-	}
-
-	/**
-	 * Output one time upgrade notice to previous users.
-	 *
-	 * @since 2.0
-	 */
-	public function upgrade_notice() {
-		if ( ! current_user_can( $this->capability ) ) {
-			return;
-		}
-		$old_max_upload_size = get_site_option( 'tuxbfu_max_upload_size' );
-		if ( $old_max_upload_size !== false ) {
-			$dismissed = get_user_option( 'bfu_upgrade_notice_dismissed', get_current_user_id() );
-			if ( ! $dismissed ) {
-				?>
-				<script>
-					(function ($) {
-						'use strict';
-						$(function () {
-							$('.bfu-upgrade-notice').on('click', '.notice-dismiss', function (event, el) {
-								$.get(ajaxurl + '?action=bfu_upgrade_dismiss');
-							});
-						});
-					})(jQuery);
-				</script>
-				<div class="bfu-upgrade-notice notice notice-info is-dismissible">
-					<p><?php _e( 'Tuxedo Big File Uploads has a new maintainer and <strong>new free features</strong>!', 'tuxedo-big-file-uploads' ); ?> <a
-							href="<?php echo esc_url( $this->settings_url() ); ?>"><?php esc_html_e( 'Review your upload settings now, configure different limits per role, or analyze your uploads storage usage.', 'tuxedo-big-file-uploads' ); ?></a></p>
-				</div>
-				<?php
-			}
-		}
-	}
-
-	/**
-	 * AJAX endpoint to dismiss upload page notice.
-	 *
-	 * @since 2.0
-	 */
-	public function ajax_upload_dismiss() {
-		if ( ! current_user_can( $this->capability ) ) {
-			wp_send_json_error();
-		}
-
-		update_user_option( get_current_user_id(), 'bfu_notice_dismissed', 1 );
-
-		wp_send_json_success();
-	}
-
-	/**
-	 * AJAX endpoint to dismiss upgrade notice.
-	 *
-	 * @since 2.0
-	 */
-	public function ajax_upgrade_dismiss() {
-		if ( ! current_user_can( $this->capability ) ) {
-			wp_send_json_error();
-		}
-
-		update_user_option( get_current_user_id(), 'bfu_upgrade_notice_dismissed', 1 );
-
-		wp_send_json_success();
 	}
 
 	/**
@@ -1047,12 +958,6 @@ class UrlBigFileUploads {
 		$data['default_upload_size'] = $this->max_upload_size;
 
 		wp_localize_script( 'bfu-js', 'bfu_data', $data );
-
-		//disable one time upgrade notice
-		$dismissed = get_user_option( 'bfu_upgrade_notice_dismissed', get_current_user_id() );
-		if ( ! $dismissed ) {
-			update_user_option( get_current_user_id(), 'bfu_upgrade_notice_dismissed', 1 );
-		}
 	}
 
 	/**

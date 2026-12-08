@@ -22,9 +22,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	</div>
 	<div class="row mt-3">
 		<div class="col-sm text-center text-muted">
-			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com//support/?utm_source=bfu_plugin&utm_medium=plugin&utm_campaign=bfu_plugin&utm_content=footer&utm_term=support' ); ?>" class="text-muted"><?php esc_html_e( 'Support', 'url-image-importer' ); ?></a> |
-			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com//terms-of-service/?utm_source=bfu_plugin&utm_medium=plugin&utm_campaign=bfu_plugin&utm_content=footer&utm_term=terms' ); ?>" class="text-muted"><?php esc_html_e( 'Terms of Service', 'url-image-importer' ); ?></a> |
-			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com/privacy/?utm_source=bfu_plugin&utm_medium=plugin&utm_campaign=bfu_plugin&utm_content=footer&utm_term=privacy' ); ?>" class="text-muted"><?php esc_html_e( 'Privacy Policy', 'url-image-importer' ); ?></a>
+			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com/support/?utm_source=url_image_importer&utm_medium=plugin&utm_campaign=footer&utm_term=support' ); ?>" class="text-muted"><?php esc_html_e( 'Support', 'url-image-importer' ); ?></a> |
+			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com/terms-of-service/?utm_source=url_image_importer&utm_medium=plugin&utm_campaign=footer&utm_term=terms' ); ?>" class="text-muted"><?php esc_html_e( 'Terms of Service', 'url-image-importer' ); ?></a> |
+			<a target="_new" href="<?php echo esc_url( 'https://infiniteuploads.com/privacy/?utm_source=url_image_importer&utm_medium=plugin&utm_campaign=footer&utm_term=privacy' ); ?>" class="text-muted"><?php esc_html_e( 'Privacy Policy', 'url-image-importer' ); ?></a>
 		</div>
 	</div>
 	<div class="row mt-3">
